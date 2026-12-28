@@ -1,0 +1,21 @@
+{
+  "name": "FANUC & KUKA 3D Sanal Teach Pendant Simülatörü",
+  "short_name": "Pendant Sim",
+  "description": "Çevrimdışı çalışan 3D endüstriyel robot eğitim simülatörü",
+  "lang": "tr",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1318",
+  "theme_color": "#0f1318",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='512' height='512' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%230f1318'/%3E%3Cpath d='M170 390V270l90-110 100 50' fill='none' stroke='%23f5c518' stroke-width='44' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='170' cy='270' r='30' fill='%23ff6a13'/%3E%3Ccircle cx='260' cy='160' r='30' fill='%23ff6a13'/%3E%3Cpath d='M350 190l40 20-15 45m15-45l45 10' fill='none' stroke='%23e8edf2' stroke-width='18' stroke-linecap='round'/%3E%3Crect x='110' y='390' width='120' height='36' rx='8' fill='%23e8edf2'/%3E%3C/svg%3E",
+      "sizes": "192x192 512x512 any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
