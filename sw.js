@@ -1,15 +1,15 @@
 // Çevrimdışı çalışma için servis çalışanı. Dosyaları güncellediğinizde SURUM değerini artırın.
-const SURUM = 'pendant-sim-v1';
-const DOSYALAR = [
-  './',
-  './index.html',
-  './manifest.json',
-  'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
-  'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js'
-];
+const SURUM = 'pendant-sim-v9';
+const DOSYALAR = ['./', './index.html', './manifest.json'];
+const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/';
+const KUTUPHANE = ['build/three.min.js', 'examples/js/controls/OrbitControls.js',
+  'examples/js/loaders/STLLoader.js', 'examples/js/loaders/OBJLoader.js'].map(y => CDN + y);
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SURUM).then(c => c.addAll(DOSYALAR)).then(() => self.skipWaiting()));
+  // Bir CDN dosyası indirilemese bile kurulum devam eder
+  e.waitUntil(caches.open(SURUM)
+    .then(c => c.addAll(DOSYALAR).then(() => Promise.allSettled(KUTUPHANE.map(u => c.add(u)))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
