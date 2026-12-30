@@ -528,8 +528,21 @@ function yay(p0, pm, p1){
   return {r, aci, merkez:c, boy:r*aci, nokta: u => topla(c, topla(olcek(e1, r*Math.cos(u*aci)), olcek(e2, r*Math.sin(u*aci))))};
 }
 /* Bir hareket satırının kullandığı nokta numaraları */
-const hareketNoktalari = s => s.m==='C' ? [s.ara, s.p] : [s.p];
+const hareketNoktalari = s => s.rel ? [] : s.m==='C' ? [s.ara, s.p] : [s.p];
 const eksikNokta = (prog,s) => s.t==='hareket' && hareketNoktalari(s).some(n => !prog.nokta[n]);
+
+/* ---------- Göreceli hareket (KUKA LIN_REL) ----------
+   #BASE (varsayılan): X,Y,Z etkin BASE eksenlerinde eklenir; A,B,C açı bileşenlerine eklenir.
+   #TOOL: ofset takım eksenlerindedir. */
+const relMetni = r => '{' + ['x','y','z','a','b','c'].filter(k => r[k]!==undefined).map(k => `${k.toUpperCase()} ${r[k]}`).join(', ') + '}' + (r.ref==='TOOL' ? ' #TOOL' : '');
+function relatifHedef(prog, rel, bas){
+  const d = [(rel.x||0)/1000, (rel.y||0)/1000, (rel.z||0)/1000], a = rel.a||0, b = rel.b||0, c = rel.c||0;
+  if (rel.ref==='TOOL') return {p:topla(bas.p, dondur(bas.R,d)), R:carp(bas.R, wprMatris(c,b,a))};
+  const F = prog.base ? prog.cerceveler?.[prog.base] : null, FR = F ? wprMatris(F.rx,F.ry,F.rz) : [1,0,0,0,1,0,0,0,1];
+  let R = bas.R;
+  if (a || b || c){ const [w,p,r] = wpr(carp(devrik(FR), R)); R = carp(FR, wprMatris(w+c, p+b, r+a)); }
+  return {p:topla(bas.p, dondur(FR,d)), R};
+}
 
 /* Gauss eleme ile Ax=b */
 function coz(A,b){
@@ -658,6 +671,8 @@ function satirMetni(s, marka){
   const f = marka === 'FANUC';
   switch (s.t){
     case 'hareket':
+      if (s.rel) return f ? `L REL ${relMetni(s.rel)} ${s.hiz}mm/sec ${s.term==='FINE'?'FINE':'CNT50'}`
+        : `LIN_REL ${relMetni(s.rel)}${s.term==='CNT' ? ' C_DIS' : ''}${s.ek?' '+s.ek:''}`;
       if (f) return `${s.m} ${s.m==='C' ? `P[${s.ara}] ` : ''}P[${s.p}] ${s.hiz}${s.m==='J'?'%':'mm/sec'} ${s.term==='FINE'?'FINE':'CNT'+(s.cnt??50)}${s.ek?' '+s.ek:''}`;
       return `${s.m==='J'?'PTP':s.m==='C'?'CIRC':'LIN'} ${s.m==='C' ? (s.araAd||'P'+s.ara)+', ' : ''}${s.ad||'P'+s.p}${s.term==='CNT' ? (s.m==='J'?' C_PTP':' C_DIS') : ''}${s.ek?' '+s.ek:''}`;
     case 'do':      return f ? `DO[${s.i}]=${s.v?'ON':'OFF'}` : `$OUT[${s.i}]=${s.v?'TRUE':'FALSE'}`;
@@ -697,7 +712,7 @@ function disaAktar(prog, marka){
   const poz = n => { const k = typeof n==='object' ? n : prog.nokta[n], y = dosyaPoz(prog,k), [w,p,r] = wpr(y.R); return {x:n3(y.p[0]*1000), y:n3(y.p[1]*1000), z:n3(y.p[2]*1000), w:n3(w), p:n3(p), r:n3(r)}; };
   if (marka === 'FANUC'){
     const govdeSatir = [`  !${takim.slice(0,31)}`, `  !${tcp.slice(0,31)}`, `  !${tcp2.slice(0,31)}`,
-      ...satirlar.map(s => (s.t==='hareket' || (s.t==='ham' && /^[JLCA]\s/.test(s.metin)) ? '' : '  ') + (s.t==='yorum' ? '!'+asciiYap(s.metin) : s.asil || satirMetni(s,marka)))]
+      ...satirlar.map(s => ((s.t==='hareket' && !s.rel) || (s.t==='ham' && /^[JLCA]\s/.test(s.metin)) ? '' : '  ') + (s.t==='yorum' ? '!'+asciiYap(s.metin) : s.rel ? '!'+satirMetni(s,marka).slice(2,30) : s.asil || satirMetni(s,marka)))]
       // Pendant çıktısında dairesel hareketin hedef noktası devam satırına yazılır
       .map(m => m.replace(/^(C P\[\d+\]) (P\[)/, '$1    \r\n    :  $2'));
     const mn = govdeSatir.map((m,i) => `${String(i+1).padStart(4)}:${m}    ;`).join('\r\n');
@@ -715,10 +730,11 @@ function disaAktar(prog, marka){
     if (s.t === 'yorum') return '  ; ' + asciiYap(s.metin);
     if (s.t !== 'hareket') return '  ' + satirMetni(s,marka);
     const vel = s.m==='J' ? `  BAS(#VEL_PTP, ${s.hiz})` : `  $VEL.CP=${(s.hiz/1000).toFixed(3)}`;
+    if (s.rel) return `${vel}\r\n  ${satirMetni(s,marka)}`;
     const komut = s.m==='J' ? 'PTP' : s.m==='C' ? `CIRC ${xAd(s.araAd,s.ara)},` : 'LIN';
     return `${vel}\r\n  ${komut} ${xAd(s.ad,s.p)}${s.term==='CNT' ? (s.m==='J'?' C_PTP':' C_DIS') : ''}${s.ek?' '+s.ek:''}`;
   }).join('\r\n');
-  const adlar = new Map(satirlar.filter(s => s.t==='hareket').flatMap(s => [...(s.m==='C' ? [[xAd(s.araAd,s.ara), s.ara]] : []), [xAd(s.ad,s.p), s.p]]));
+  const adlar = new Map(satirlar.filter(s => s.t==='hareket' && !s.rel).flatMap(s => [...(s.m==='C' ? [[xAd(s.araAd,s.ara), s.ara]] : []), [xAd(s.ad,s.p), s.p]]));
   const veri = new Map([...adlar].map(([x,n]) => [x, prog.nokta[n]]));
   for (const s of satirlar) if (s.t==='ham') for (const x of s.metin.toUpperCase().match(/\bX\w+/g) || []) if (prog.veriler?.has(x) && !veri.has(x)) veri.set(x, prog.veriler.get(x));
   const bildir = [...[...veri].map(([x,k]) => `  DECL ${k.ham?.eksen && k.ham.marka==='KUKA' ? 'E6AXIS' : 'E6POS'} ${x}`), ...(prog.bildirimler || []).map(b => '  ' + b)].join('\r\n');
@@ -915,21 +931,31 @@ function jogAdim(dt){
 }
 
 /* ---------- Program yürütme ---------- */
+/* LIN_REL hedefi: önceki programlanmış noktadan (yaklaştırmalı geçişte köşe kaymasın), yoksa mevcut TCP'den.
+   Yarıda durdurulan göreceli hareket devam ettirildiğinde ofset ikinci kez eklenmez. */
+function relBaslangicHedefi(s, simdiki){
+  if (D.relHedef?.s === s) return D.relHedef.h;
+  const bas = D.sonHedef && boy(fark(D.sonHedef.p, simdiki.p)) < 0.05 ? D.sonHedef : simdiki;
+  const h = relatifHedef(D.prog, s.rel, bas);
+  D.relHedef = {s, h}; return h;
+}
+const relSifirla = () => { D.sonHedef = D.relHedef = null; };
 function hareketBaslat(s){
-  const h = D.prog.nokta[s.p], s0 = ileri(D.q);
+  const s0 = ileri(D.q), h = s.rel ? relBaslangicHedefi(s, s0) : D.prog.nokta[s.p];
   if (!h){ alarmVer('NOKTA KAYDEDİLMEMİŞ', `P${s.p} için önce TOUCHUP yapın.`); return; }
   if (s.m === 'C' && !D.prog.nokta[s.ara]){ alarmVer('NOKTA KAYDEDİLMEMİŞ', `Ara nokta P${s.ara} için önce "TOUCHUP Ara" yapın.`); return; }
   if (s.m === 'J'){
     if (!h.q){ alarmVer('ERİŞİLEMEZ KONUM', `P${s.p} bu takımla erişilemiyor.`); return; }
     const sure = Math.max(0.05, Math.max(...h.q.map((a,i) => Math.abs(a-D.q[i]))) / (120*s.hiz/100));
-    D.hareket = {s, q0:D.q.slice(), q1:h.q, t:0, sure};
+    D.hareket = {s, hedef:h, q0:D.q.slice(), q1:h.q, t:0, sure};
   } else {
     const dp = fark(h.p,s0.p), w = donmeVek(carp(h.R, devrik(s0.R)));
     const daire = s.m==='C' ? yay(s0.p, D.prog.nokta[s.ara].p, h.p) : null;
     if (s.m==='C' && !daire){ alarmVer('DAİRE TANIMSIZ', `Başlangıç, ara (P${s.ara}) ve hedef (P${s.p}) noktaları aynı doğru üzerinde veya üst üste. Ara noktayı yay üzerinde öğretin.`); return; }
     const sure = Math.max(0.05, (daire ? daire.boy : boy(dp))/(s.hiz/1000), boy(w)/(90*DR));
-    D.hareket = {s, p0:s0.p, R0:s0.R, dp, w, daire, t:0, sure};
+    D.hareket = {s, hedef:h, p0:s0.p, R0:s0.R, dp, w, daire, t:0, sure};
   }
+  D.sonHedef = {p:h.p, R:h.R};
   ekEksenBasla(D.hareket);
   izKes(); izNoktasi(s.m);
 }
@@ -944,9 +970,9 @@ function hareketAdim(dt){
   izNoktasi(m.s.m);
   // CNT: sonraki satır da hareketse köşeyi yuvarlayarak erken geç
   const sonraki = D.prog.satir[D.pc+1];
-  const kalan = boy(fark(D.prog.nokta[m.s.p].p, ileri(D.q).p));
+  const kalan = boy(fark(m.hedef.p, ileri(D.q).p));
   const gecis = m.s.term==='CNT' && (!m.daire || m.t > 0.5) && !D.tekAdim && sonraki && sonraki.t==='hareket' && kalan < (m.s.r ?? 0.04);
-  if (m.t >= 1 || gecis){ D.hareket = null; satirBitti(); }
+  if (m.t >= 1 || gecis){ D.hareket = null; D.relHedef = null; satirBitti(); }
 }
 let satirKancasi = () => {};   // eğitim modu biten satırları buradan izler
 function satirBitti(){
@@ -977,7 +1003,7 @@ function baslat(tekAdim){
   if (!D.prog.satir.length){ gunluk('Program boş.'); return; }
   // Baştan başlarken A masasında parça yoksa konveyör yenisini getirir
   if (D.pc === 0 && D.senaryo === 0 && !parcaAda() && !tutuluyor && !konveyorde) yeniParca();
-  if (D.pc === 0){ olcumSifirla(); $('sonuc').hidden = true; }
+  if (D.pc === 0){ olcumSifirla(); relSifirla(); $('sonuc').hidden = true; }
   D.tekAdim = tekAdim; D.calisiyor = true; programCiz();
 }
 
@@ -1022,7 +1048,7 @@ function programCiz(){
     if (eksikNokta(D.prog,s)) kod.append('  (kaydedilmedi)');
     li.append(no, kod);
     if (D.marka==='KUKA' && s.t==='hareket'){ const k = document.createElement('small'); k.textContent = s.m==='J' ? `Vel=${s.hiz}%` : `Vel=${s.hiz/1000}m/s`; li.append(k); }
-    li.onclick = () => { D.sec = i; if (!D.calisiyor){ D.pc = i; D.hareket = null; } programCiz(); };
+    li.onclick = () => { D.sec = i; if (!D.calisiyor && i !== D.pc) relSifirla(); if (!D.calisiyor){ D.pc = i; D.hareket = null; } programCiz(); };
     ul.append(li);
   });
   daireDugmeCiz();
@@ -1059,7 +1085,7 @@ function basiliTut(btn, eksen, yon){
     e.preventDefault(); if (D.calisiyor){ uyariGoster('Program çalışırken jog yapılamaz'); return; }
     if (!izinVar()) return;
     try { btn.setPointerCapture(e.pointerId); } catch(_){}
-    D.hareket = null; izKes(); D.jog = {eksen, yon, btn};
+    D.hareket = null; relSifirla(); izKes(); D.jog = {eksen, yon, btn};
   });
   for (const olay of ['pointerup','pointercancel','lostpointercapture'])
     btn.addEventListener(olay, () => { if (D.jog && D.jog.btn === btn){ D.jog = null; izKes(); } });
@@ -1118,6 +1144,7 @@ $('izSil').onclick = izSil;
 $('alanBtn').onclick = () => alan.visible = !alan.visible;
 $('touchup').onclick = () => duzenle(s => {
   if (!s || s.t!=='hareket') return uyariGoster('Bir hareket satırı seçin');
+  if (s.rel) return uyariGoster('LIN_REL satırının noktası yoktur; ofseti .SRC dosyasında değiştirin');
   noktaYazKayit(s.p); gunluk('TOUCHUP: P' + s.p + ' mevcut konuma güncellendi.');
 });
 $('kaydet').onclick = () => duzenle(() => {
@@ -1128,6 +1155,7 @@ $('kaydet').onclick = () => duzenle(() => {
 $('sil').onclick = () => duzenle(s => { if (s) D.prog.satir.splice(D.sec,1); });
 $('tip').onclick = () => duzenle(s => {
   if (!s || s.t!=='hareket') return uyariGoster('Bir hareket satırı seçin');
+  if (s.rel) return uyariGoster('LIN_REL her zaman doğrusaldır; hareket tipi değiştirilemez');
   if (s.m==='J'){ s.m = 'L'; s.hiz = 500; return; }
   if (s.m==='L'){
     const ara = araNoktaOner(s);
@@ -1880,9 +1908,34 @@ function krlNoktalar(metin){
   }
   return sonuc;
 }
+/* "LIN_REL {X -270, Y -40} C_DIS #BASE" (büyük/küçük harf fark etmez). Değişken içeren ofsetler simüle edilmez. */
+function linRelOku(u){
+  const e = u.match(/^LIN_REL\s*\{\s*(?:(?:E6POS|POS|FRAME)\s*:\s*)?([^}]*)\}\s*([^;]*)/);
+  if (!e) return null;
+  const rel = {};
+  for (const parcaM of e[1].split(',')){
+    const m = parcaM.trim().match(/^([XYZABC])\s*=?\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))$/);
+    if (!m) return null;
+    rel[m[1].toLowerCase()] = +m[2];
+  }
+  if (/#TOOL\b/.test(e[2])) rel.ref = 'TOOL';
+  let kalan = e[2].replace(/#(TOOL|BASE)\b/g,'');
+  const cnt = /\bC_(DIS|VEL|ORI)\b/.test(kalan); kalan = kalan.replace(/\bC_(DIS|VEL|ORI)\b/g,'').trim();
+  return {rel, cnt, ek:kalan||undefined};
+}
+/* Satır tek başına bir alt program çağrısıysa adını döndürür (yerleşik KRL komutları hariç) */
+const KRL_YERLESIK = /^(BAS|PULSE|CWRITE|CREAD|COPEN|CCLOSE|SWRITE|SREAD|STRCLEAR|ERR_RAISE|ROB_STOP|ROB_STOP_RELEASE|IF|WHILE|UNTIL|SWITCH|FOR|WAIT)$/i;
+function cagriAdi(t){
+  const m = t.split(';')[0].trim().match(/^([A-Za-z_]\w*)\s*\(.*\)$/);
+  return m && !KRL_YERLESIK.test(m[1]) ? m[1] : null;
+}
 function srcOku(src, dat){
   const prog = {ad:(src.match(/^\s*(?:GLOBAL\s+)?DEF\s+(\w+)/mi)||[])[1] || 'ICE_AKTARILAN', satir:[], nokta:{}, kaynak:'KUKA', bildirimler:[], altProgramlar:[]};
   const veriler = new Map([...krlNoktalar(dat), ...krlNoktalar(src)]);
+  // Aynı dosyada tanımlı alt programlar ayrıca yüklenmek zorunda değildir
+  const yerelDef = new Set([...src.matchAll(/^\s*(?:GLOBAL\s+)?DEF(?:FCT\s+\w+)?\s+(\w+)/gmi)].map(m => m[1].toUpperCase()));
+  const disCagrilar = new Map(), icCagrilar = new Map();
+  const cagriKaydet = ad => (yerelDef.has(ad.toUpperCase()) ? icCagrilar : disCagrilar).set(ad.toUpperCase(), ad);
   const numara = new Map(); let ptpHiz = 100, linHiz = 500, defSayisi = 0, ilkBolumBitti = false;
   const noNo = ad => { if (!numara.has(ad)){ const m = ad.match(/^XP(\d+)$/); let n = m ? +m[1] : 1; while ([...numara.values()].includes(n)) n++; numara.set(ad,n); } return numara.get(ad); };
   for (const ham of src.split(/\r?\n/)){
@@ -1922,8 +1975,15 @@ function srcOku(src, dat){
     else if (/^ICOUNT\s*=\s*ICOUNT\s*\+\s*1$/.test(u)) prog.satir.push({t:'inc'});
     else if (u==='LOOP') prog.satir.push({t:'loop'});
     else if (u==='ENDLOOP') prog.satir.push({t:'endloop'});
-    else if (t.startsWith(';')){ const y = t.slice(1).trim(); if (!/^Egitim simulatorunden/.test(y)) prog.satir.push({t:'yorum', metin:y}); }
-    else prog.satir.push({t:'ham', metin:t});
+    else if (/^LIN_REL\b/.test(u) && (e = linRelOku(u)))
+      prog.satir.push({t:'hareket', m:'L', rel:e.rel, hiz:linHiz, term:e.cnt?'CNT':'FINE', ek:e.ek});
+    // ";" ile başlayan satır yalnızca yorumdur; içinde "Ad()" geçse de çağrı sayılmaz
+    else if (t.startsWith(';')){ const y = t.slice(1).trim(); if (!/^(Egitim simulatorunden|Alt programlar simule edilmez)/.test(y)) prog.satir.push({t:'yorum', metin:y}); }
+    else {
+      const ad = cagriAdi(t);
+      if (ad) cagriKaydet(ad);
+      prog.satir.push(ad ? {t:'ham', metin:t, cagri:ad} : {t:'ham', metin:t});
+    }
   }
   prog.veriler = veriler;
   if (prog.satir.filter(s => s.t==='loop').length > 1) prog.satir.forEach(s => { if (s.t==='loop' || s.t==='endloop'){ s.metin = s.t==='loop'?'LOOP':'ENDLOOP'; s.t = 'ham'; } });
@@ -1931,7 +1991,12 @@ function srcOku(src, dat){
     if (m[1]==='BASE' && +m[2]!==0) prog.base = +m[2];
     if (m[1]==='TOOL' && +m[2]!==1) prog.tool = +m[2];
   }
-  if (prog.altProgramlar.some(x => x.trim())) prog.satir.push({t:'yorum', metin:'Alt programlar simule edilmez'}, {t:'ham', metin:'; alt program(lar) dosya sonunda korunur'});
+  prog.disCagrilar = [...disCagrilar.values()]; prog.icCagrilar = [...icCagrilar.values()];
+  if (prog.disCagrilar.length) prog.satir.push({t:'yorum', metin:'Alt programlar simule edilmez. Ayrica yuklenmesi gerekenler: ' + prog.disCagrilar.map(a => `${a}.SRC + ${a}.DAT`).join(', ')});
+  if (prog.altProgramlar.some(x => x.trim())){
+    if (!prog.disCagrilar.length) prog.satir.push({t:'yorum', metin:'Alt programlar simule edilmez'});
+    prog.satir.push({t:'ham', metin:'; alt program(lar) dosya sonunda korunur'});
+  }
   return {marka:'KUKA', prog};
 }
 function markaAyarla(m){ if (D.marka !== m) $('modBtn').click(); }
@@ -2001,7 +2066,12 @@ function onKontrol(prog, marka){
   let q = HOME.slice(), tutuyor = false; const cikis = {}, hamCikis = {};
   const acik = () => isilMi() && (cikis[1] || cikis[2]);
   function hareket(s, no){
-    const k = prog.nokta[s.p];
+    let k = prog.nokta[s.p];
+    if (s.rel){
+      if (marka==='FANUC') H('dosya', `Satır ${no}: LIN_REL FANUC diline çevrilemez. KUKA modunda aktarın.`);
+      const h = relatifHedef(prog, s.rel, ileri(q));
+      k = {...h, q:tersCoz(h.p, h.R, q)};
+    }
     if (!k) return H('dosya', `Satır ${no}: P${s.p} kaydedilmemiş.`);
     const am = s.m==='C' ? prog.nokta[s.ara] : null;
     if (s.m==='C' && !am) return H('dosya', `Satır ${no}: ara nokta P${s.ara} kaydedilmemiş.`);
@@ -2051,7 +2121,10 @@ function onKontrol(prog, marka){
     } else if (s.t==='do'){ cikis[s.i] = s.v; if (s.i===1 && !isilMi()) tutuyor = s.v; }
     else if (s.t==='wait'){ if (acik()) U('cikis', `Satır ${no}: ark/sprey açıkken bekleme (WAIT) var.`); }
     else if (s.t==='ham'){
-      U('dosya', `Satır ${no}: "${s.metin.slice(0,60)}" doğrulanamadı.`);
+      if (s.cagri){
+        U('dosya', `Satır ${no}: alt program ${s.cagri}() simüle edilmedi; içindeki hareketler ve çıkışlar denetlenmedi.`);
+        if (satirlar.slice(i+1).some(x => x.rel)) U('dosya', `Satır ${no}: ${s.cagri}() robotu hareket ettiriyorsa sonraki LIN_REL konumları gerçek robottakinden farklı olur.`);
+      } else U('dosya', `Satır ${no}: "${s.metin.slice(0,60)}" doğrulanamadı.`);
       const c = s.metin.toUpperCase().match(/\b(DO|RO|GO|AO|\$OUT|\$ANOUT)\[\s*(\d+)[^\]]*\]\s*=\s*([\w.]+)/);
       if (c) hamCikis[`${c[1]}[${c[2]}]`] = !/^(OFF|FALSE|0|0\.0*)$/.test(c[3]);
     }
@@ -2358,7 +2431,7 @@ const eskiNoktaYaz = noktaYazKayit;
 noktaYazKayit = n => { eskiNoktaYaz(n); if (TABLA.acik) D.prog.nokta[n].e1 = D.e1; };
 const E1_HIZ = 2000;   // en yüksek tabla hızı (°/s)
 function ekEksenBasla(m){
-  const k = D.prog.nokta[m.s.p];
+  const k = D.prog.nokta[m.s.p] || {};
   m.e0 = D.e1; m.e1 = TABLA.acik && k.e1!==undefined ? k.e1 : D.e1;
   m.sure = Math.max(m.sure, Math.abs(m.e1-m.e0)/E1_HIZ);
 }
@@ -2829,8 +2902,14 @@ function fiksturTabani(F){
 $('cerceveSil').onclick = () => { if (D.calisiyor) return uyariGoster('Önce programı durdurun'); fiksturTabani(null); };
 
 /* ---------- İçe aktarım akışı ---------- */
+function altProgramNotu(prog){
+  const dis = prog.disCagrilar || [], ic = prog.icCagrilar || [];
+  return (dis.length ? `\n\n⚠ Alt programlar simüle edilmez. Ayrıca yüklenmesi gereken dosyalar:\n` + dis.map(a => `• ${a}.SRC ve ${a}.DAT`).join('\n') +
+      '\nHer birini ayrı ayrı içe aktarıp çağrı sırasıyla çalıştırabilirsiniz; robot son konumundan devam eder.' : '') +
+    (ic.length ? `\nDosya içindeki alt programlar (simüle edilmez, ayrıca yüklemeye gerek yok): ${ic.join(', ')}` : '');
+}
 programYukle = (marka, prog) => {
-  gorevdenCik(false); durdur(); alarmSil(); markaAyarla(marka);
+  gorevdenCik(false); relSifirla(); durdur(); alarmSil(); markaAyarla(marka);
   for (const k of Object.values(prog.nokta)) if (!k.eklemNoktasi) k.yerel = {p:k.p, R:k.R};
   if (Object.values(prog.nokta).some(k => k.e1) && !TABLA.acik){ $('e1Acik').checked = true; tablaAyarla(); }
   D.prog = prog; D.senaryo = -1; $('senaryo').value = '-1'; D.pc = D.sec = 0; D.sayac = 0;
@@ -2841,7 +2920,7 @@ programYukle = (marka, prog) => {
   const uzak = Object.values(prog.nokta).filter(k => !k.q).length;
   const ozet = `${prog.ad}: ${prog.satir.length} satır, ${Object.keys(prog.nokta).length} nokta yüklendi.` +
     (ham ? ` ${ham} satır simüle edilemiyor.` : '') + (yok ? ` ${yok} satırın noktası yok.` : '') + (uzak ? ` ${uzak} nokta seçili robotla erişilemiyor.` : '') +
-    (notlar.length ? '\n' + notlar.join(' ') : '');
+    (notlar.length ? '\n' + notlar.join(' ') : '') + altProgramNotu(prog);
   gunluk(ozet.replace('\n',' ')); $('sonucMetin').textContent = ozet; $('sonuc').hidden = false;
 };
 const eskiIceAktar = iceAktar;

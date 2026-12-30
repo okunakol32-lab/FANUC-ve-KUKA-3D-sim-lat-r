@@ -1,5 +1,5 @@
 // Çevrimdışı çalışma için servis çalışanı. Dosyaları güncellediğinizde SURUM değerini artırın.
-const SURUM = 'pendant-sim-v9';
+const SURUM = 'pendant-sim-v10';
 const DOSYALAR = ['./', './index.html', './manifest.json'];
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.128.0/';
 const KUTUPHANE = ['build/three.min.js', 'examples/js/controls/OrbitControls.js',
