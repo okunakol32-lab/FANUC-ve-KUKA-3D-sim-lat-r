@@ -1311,7 +1311,7 @@ function durumCiz(simdi){
 
 /* ---------- PWA ---------- */
 if ('serviceWorker' in navigator && location.protocol !== 'file:')
-  navigator.serviceWorker.register('sw.js').catch(e => gunluk('Çevrimdışı mod kurulamadı: ' + e.message));
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(e => log('Çevrimdışı mod kurulamadı:' + e.message));
 let kurOlayi = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); kurOlayi = e; $('kurBtn').hidden = false; });
 $('kurBtn').onclick = async () => { if (!kurOlayi) return; await kurOlayi.prompt(); kurOlayi = null; $('kurBtn').hidden = true; };
